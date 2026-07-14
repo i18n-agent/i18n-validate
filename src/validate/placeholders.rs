@@ -8,15 +8,18 @@ use crate::discovery::ValidationContext;
 use crate::validate::Validator;
 
 // Pre-compiled placeholder regex patterns
-static ICU_RE: LazyLock<Regex> =
+static SIMPLE_BRACE_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\{([a-zA-Z_][a-zA-Z0-9_]*)\}").unwrap());
+static ICU_ARGUMENT_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"\{([a-zA-Z_][a-zA-Z0-9_]*)\s*,\s*(plural|select|selectordinal)\s*,").unwrap()
+});
 static HBS_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\{\{([a-zA-Z_][a-zA-Z0-9_]*)\}\}").unwrap());
 static PRINTF_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"%(\d+\$)?[sdfo]").unwrap());
 static RUBY_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"%\{([a-zA-Z_][a-zA-Z0-9_]*)\}").unwrap());
 static LARAVEL_RE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r":([a-zA-Z_][a-zA-Z0-9_]*)").unwrap());
+    LazyLock::new(|| Regex::new(r"(?:^|[^a-zA-Z0-9_]):([a-zA-Z_][a-zA-Z0-9_]*)").unwrap());
 
 pub struct PlaceholdersValidator;
 
@@ -147,9 +150,20 @@ fn extract_text_from_value(value: &i18n_convert::ir::EntryValue) -> String {
 fn extract_placeholders_from_text(text: &str) -> HashSet<String> {
     let mut result = HashSet::new();
 
-    // {name} - ICU style
-    for cap in ICU_RE.captures_iter(text) {
-        result.insert(cap[1].to_string());
+    // Extract ICU argument variables and recursively inspect the message inside
+    // each case. The case braces themselves contain translatable text, not
+    // placeholders: `one {credit}` must yield only `count`, not `credit`.
+    let icu_spans = extract_icu_arguments(text, &mut result);
+
+    // {name} - simple ICU style. Ignore matches inside a plural/select argument,
+    // where braces also delimit case messages.
+    for cap in SIMPLE_BRACE_RE.captures_iter(text) {
+        let Some(full_match) = cap.get(0) else {
+            continue;
+        };
+        if !position_is_in_spans(full_match.start(), &icu_spans) {
+            result.insert(cap[1].to_string());
+        }
     }
 
     // {{name}} - Handlebars / i18next style
@@ -178,6 +192,74 @@ fn extract_placeholders_from_text(text: &str) -> HashSet<String> {
     result
 }
 
+fn extract_icu_arguments(text: &str, result: &mut HashSet<String>) -> Vec<(usize, usize)> {
+    let mut spans = Vec::new();
+    let mut search_start = 0;
+
+    while search_start < text.len() {
+        let Some(captures) = ICU_ARGUMENT_RE.captures(&text[search_start..]) else {
+            break;
+        };
+        let full_match = captures.get(0).expect("ICU regex always has a full match");
+        let argument_start = search_start + full_match.start();
+        let header_end = search_start + full_match.end();
+
+        let Some(argument_end) = find_matching_brace(text, argument_start) else {
+            search_start = argument_start + 1;
+            continue;
+        };
+
+        result.insert(captures[1].to_string());
+        extract_icu_case_placeholders(&text[header_end..argument_end], result);
+        spans.push((argument_start, argument_end + 1));
+        search_start = argument_end + 1;
+    }
+
+    spans
+}
+
+fn extract_icu_case_placeholders(body: &str, result: &mut HashSet<String>) {
+    let mut cursor = 0;
+
+    while cursor < body.len() {
+        let Some(relative_open) = body[cursor..].find('{') else {
+            break;
+        };
+        let open = cursor + relative_open;
+        let Some(close) = find_matching_brace(body, open) else {
+            break;
+        };
+
+        result.extend(extract_placeholders_from_text(&body[open + 1..close]));
+        cursor = close + 1;
+    }
+}
+
+fn find_matching_brace(text: &str, open: usize) -> Option<usize> {
+    let mut depth = 0usize;
+
+    for (offset, byte) in text.as_bytes()[open..].iter().enumerate() {
+        match byte {
+            b'{' => depth += 1,
+            b'}' => {
+                depth = depth.checked_sub(1)?;
+                if depth == 0 {
+                    return Some(open + offset);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    None
+}
+
+fn position_is_in_spans(position: usize, spans: &[(usize, usize)]) -> bool {
+    spans
+        .iter()
+        .any(|(start, end)| position >= *start && position < *end)
+}
+
 fn format_set(set: &HashSet<String>) -> String {
     let mut items: Vec<&String> = set.iter().collect();
     items.sort();
@@ -186,4 +268,47 @@ fn format_set(set: &HashSet<String>) -> String {
         .map(|s| format!("{{{s}}}"))
         .collect::<Vec<_>>()
         .join(", ")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::extract_placeholders_from_text;
+    use std::collections::HashSet;
+
+    fn names(items: &[&str]) -> HashSet<String> {
+        items.iter().map(|item| (*item).to_string()).collect()
+    }
+
+    #[test]
+    fn icu_case_text_is_not_a_placeholder() {
+        assert_eq!(
+            extract_placeholders_from_text("{count, plural, one {credit} other {credits}}"),
+            names(&["count"])
+        );
+        assert_eq!(
+            extract_placeholders_from_text(
+                "{count, plural, one {кредит} few {кредити} other {кредитів}}"
+            ),
+            names(&["count"])
+        );
+    }
+
+    #[test]
+    fn icu_case_keeps_real_nested_placeholders() {
+        assert_eq!(
+            extract_placeholders_from_text(
+                "{count, plural, one {One file for {name}} other {# files for {name}}}"
+            ),
+            names(&["count", "name"])
+        );
+    }
+
+    #[test]
+    fn time_patterns_are_not_laravel_placeholders() {
+        assert!(extract_placeholders_from_text("MMM d, yyyy 'at' h:mm a").is_empty());
+        assert_eq!(
+            extract_placeholders_from_text("Hello :name"),
+            names(&["name"])
+        );
+    }
 }
