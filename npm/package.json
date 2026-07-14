@@ -1,6 +1,6 @@
 {
   "name": "@i18n-agent/i18n-validate",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Validate i18n translation files for consistency across 32 formats",
   "bin": {
     "i18n-validate": "bin/i18n-validate"
