@@ -1002,8 +1002,10 @@ fn a_linked_folder_is_checked() {
     project.write("locales/en/app.json", r#"{"a": "Text", "b": "B"}"#);
     let root = project.0.path();
     std::os::unix::fs::symlink(root.join("shared/de"), root.join("locales/de")).unwrap();
-    // A link in a circle ends.
-    std::os::unix::fs::symlink(root, root.join("locales/loop")).unwrap();
+    // A link in a circle ends, wherever the system lists it.
+    for name in ["a-loop", "loop"] {
+        std::os::unix::fs::symlink(root, root.join("locales").join(name)).unwrap();
+    }
     let report = project.run("locales", &["--format", "json"]);
     assert_eq!(problems(&report), ["missing-keys de b"]);
 }

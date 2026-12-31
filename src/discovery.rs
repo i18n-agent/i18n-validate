@@ -735,10 +735,17 @@ impl Discovery<'_> {
             entries.map(name).collect()
         };
         let names = match (read(), folder.canonicalize()) {
-            (Ok(names), Ok(real)) => {
-                if !self.opened.insert(real) {
+            (Ok(mut names), Ok(real)) => {
+                // A link to a folder around it leads to all that is found without it.
+                let around = folder
+                    .parent()
+                    .and_then(|around| around.canonicalize().ok());
+                let is_circle = around.is_some_and(|around| around.starts_with(&real));
+                if is_circle || !self.opened.insert(real) {
                     return;
                 }
+                // Each system lists them in another order.
+                names.sort();
                 names
             }
             (Err(e), _) | (_, Err(e)) => {
