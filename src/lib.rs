@@ -6,4 +6,5 @@ pub mod discovery;
 pub mod layout;
 pub mod locale;
 pub mod report;
+pub mod texts;
 pub mod validate;

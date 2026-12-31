@@ -35,6 +35,8 @@ pub struct TomlConfig {
 #[derive(Debug, Clone)]
 pub struct ResolvedConfig {
     pub ref_lang: String,
+    /// Whether the user named the reference language.
+    pub has_ref: bool,
     pub expected_languages: Vec<String>,
     pub layout: Option<Layout>,
     pub include: Vec<String>,
@@ -69,6 +71,14 @@ impl SeverityOverride {
             SeverityOverride::Warning => Some(Severity::Warning),
             SeverityOverride::Off => None,
         }
+    }
+}
+
+impl ResolvedConfig {
+    /// Whether the user does not want a check.
+    pub fn is_off(&self, check: CheckId) -> bool {
+        self.skip_checks.contains(&check)
+            || self.check_severity.get(&check) == Some(&SeverityOverride::Off)
     }
 }
 
@@ -113,11 +123,9 @@ pub fn resolve(args: &Args) -> Result<ResolvedConfig, Box<dyn std::error::Error>
     let toml = toml_config.unwrap_or_default();
 
     // Merge: CLI > TOML > defaults
-    let ref_lang = args
-        .ref_lang
-        .clone()
-        .or(toml.ref_lang)
-        .unwrap_or_else(|| "en".to_string());
+    let named_ref = args.ref_lang.clone().or(toml.ref_lang);
+    let has_ref = named_ref.is_some();
+    let ref_lang = named_ref.unwrap_or_else(|| "en".to_string());
 
     let expected_languages = if !args.expect.is_empty() {
         args.expect.clone()
@@ -183,6 +191,7 @@ pub fn resolve(args: &Args) -> Result<ResolvedConfig, Box<dyn std::error::Error>
 
     Ok(ResolvedConfig {
         ref_lang,
+        has_ref,
         expected_languages,
         layout,
         include,

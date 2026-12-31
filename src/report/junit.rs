@@ -9,7 +9,9 @@ use crate::discovery::ValidationContext;
 pub fn render(
     diagnostics: &[Diagnostic],
     ctx: &ValidationContext,
+    strict: bool,
 ) -> Result<String, Box<dyn std::error::Error>> {
+    let is_failure = |d: &Diagnostic| d.severity == Severity::Error || strict;
     let mut buffer = Vec::new();
     let mut writer = Writer::new_with_indent(&mut buffer, b' ', 2);
 
@@ -26,23 +28,41 @@ pub fn render(
     }
 
     // <testsuites>
-    let total_tests = diagnostics.len();
-    let total_failures = diagnostics
-        .iter()
-        .filter(|d| d.severity == Severity::Error)
-        .count();
+    let total_tests = diagnostics.len() + ctx.not_checked.len();
+    let total_failures = diagnostics.iter().filter(|d| is_failure(d)).count();
 
     let mut testsuites = BytesStart::new("testsuites");
     testsuites.push_attribute(("name", "i18n-validate"));
     testsuites.push_attribute(("tests", total_tests.to_string().as_str()));
     testsuites.push_attribute(("failures", total_failures.to_string().as_str()));
+    testsuites.push_attribute(("skipped", ctx.not_checked.len().to_string().as_str()));
     writer.write_event(Event::Start(testsuites))?;
 
+    // Files that nothing was compared with
+    if !ctx.not_checked.is_empty() {
+        let count = ctx.not_checked.len().to_string();
+        let mut testsuite = BytesStart::new("testsuite");
+        testsuite.push_attribute(("name", "not-checked"));
+        testsuite.push_attribute(("tests", count.as_str()));
+        testsuite.push_attribute(("failures", "0"));
+        testsuite.push_attribute(("skipped", count.as_str()));
+        writer.write_event(Event::Start(testsuite))?;
+        for file in &ctx.not_checked {
+            let mut testcase = BytesStart::new("testcase");
+            testcase.push_attribute(("name", file.as_str()));
+            testcase.push_attribute((
+                "classname",
+                format!("i18n-validate.{}", ctx.ref_lang).as_str(),
+            ));
+            writer.write_event(Event::Start(testcase))?;
+            writer.write_event(Event::Empty(BytesStart::new("skipped")))?;
+            writer.write_event(Event::End(BytesEnd::new("testcase")))?;
+        }
+        writer.write_event(Event::End(BytesEnd::new("testsuite")))?;
+    }
+
     for (check_name, diags) in &suites {
-        let suite_failures = diags
-            .iter()
-            .filter(|d| d.severity == Severity::Error)
-            .count();
+        let suite_failures = diags.iter().filter(|d| is_failure(d)).count();
 
         let mut testsuite = BytesStart::new("testsuite");
         testsuite.push_attribute(("name", check_name.as_str()));
@@ -66,7 +86,7 @@ pub fn render(
             ));
             writer.write_event(Event::Start(testcase))?;
 
-            if d.severity == Severity::Error {
+            if is_failure(d) {
                 let mut failure = BytesStart::new("failure");
                 failure.push_attribute(("message", d.message.as_str()));
                 failure.push_attribute(("type", check_name.as_str()));

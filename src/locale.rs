@@ -8,6 +8,16 @@ static LOCALE_RE: LazyLock<Regex> = LazyLock::new(|| {
 static ANDROID_REGION_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^([a-zA-Z]{2,3})[_-]r([A-Z]{2})$").unwrap());
 
+/// A folder with Android resources: the network it is for, its language, and
+/// other qualifiers
+static ANDROID_FOLDER_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(concat!(
+        r"^values(-mcc\d+(?:-mnc\d+)?)?",
+        r"-(b\+[A-Za-z0-9+]+|[a-z]{2,3}(?:-r[A-Z]{2})?)((?:-[a-z][a-z0-9]*)*)$"
+    ))
+    .unwrap()
+});
+
 /// Known ISO 639-1 two-letter language codes (subset for validation).
 const ISO_639_1: &[&str] = &[
     "aa", "ab", "af", "ak", "am", "an", "ar", "as", "av", "ay", "az", "ba", "be", "bg", "bh", "bi",
@@ -77,19 +87,21 @@ pub fn extract_from_path(dirname: &str) -> Option<String> {
         s = rest;
     }
 
-    if s.is_empty() {
-        return None;
-    }
+    // Android's other spelling: values-b+zh+Hant
+    let tag = s.strip_prefix("b+").map(|tag| tag.replace('+', "-"));
 
     // Handle Android region prefix: pt-rBR -> pt-BR
-    let s = strip_android_region_prefix(s);
-    let normalized = normalize(&s);
+    let s = tag.unwrap_or_else(|| strip_android_region_prefix(s));
+    is_locale_code(&s).then(|| normalize(&s))
+}
 
-    if is_locale_code(&normalized) {
-        Some(normalized)
-    } else {
-        None
-    }
+/// The language of an Android folder, and the group of folders that it belongs
+/// to: `de` and `values*-night` for `values-de-night`.
+pub fn split_android_folder(name: &str) -> Option<(String, String)> {
+    let parts = ANDROID_FOLDER_RE.captures(name)?;
+    let part = |i| parts.get(i).map_or("", |m| m.as_str());
+    let language = extract_from_path(part(2))?;
+    Some((language, format!("values{}*{}", part(1), part(3))))
 }
 
 /// Strip Android `r` region prefix: `pt-rBR` -> `pt-BR`, `zh-rTW` -> `zh-TW`
@@ -104,48 +116,25 @@ fn strip_android_region_prefix(s: &str) -> String {
 /// Extract locale from a filename like `en.json`, `messages_pt_BR.properties`.
 /// Returns None for non-locale filenames like `translation.json`.
 pub fn extract_from_filename(filename: &str) -> Option<String> {
-    // Strip extension
-    let stem = filename
-        .rsplit_once('.')
-        .map(|(s, _)| s)
-        .unwrap_or(filename);
+    split_file_name(filename).map(|(_, locale, _)| locale)
+}
 
-    // Try the full stem as a locale code
-    let normalized = normalize(stem);
-    if is_locale_code(&normalized) {
-        return Some(normalized);
-    }
+/// Split a file name around its language: `app_de.arb` is `app`, `de`, `.arb`.
+pub fn split_file_name(name: &str) -> Option<(&str, String, &str)> {
+    let (stem, extension) = name.split_at(name.rfind('.').unwrap_or(name.len()));
+    // The longest one that ends the name: `pt_BR` before `BR`, which is Breton.
+    std::iter::once(0)
+        .chain(stem.match_indices(['.', '_', '-']).map(|(i, _)| i + 1))
+        .find(|start| is_locale_code(&stem[*start..]))
+        .map(|start| {
+            let before = &stem[..start.saturating_sub(1)];
+            (before, normalize(&stem[start..]), extension)
+        })
+}
 
-    // Try extracting locale after common prefixes: messages_en, strings_en, etc.
-    for prefix in &["messages_", "strings_", "lang_", "app_"] {
-        if let Some(rest) = stem.strip_prefix(prefix) {
-            let normalized = normalize(rest);
-            if is_locale_code(&normalized) {
-                return Some(normalized);
-            }
-        }
-    }
-
-    // Try the last underscore/hyphen separated part
-    if let Some(pos) = stem.rfind(['_', '-']) {
-        let suffix = &stem[pos + 1..];
-        let normalized = normalize(suffix);
-        if is_locale_code(&normalized) {
-            return Some(normalized);
-        }
-
-        // Try from the last two parts (for compound locales like pt_BR)
-        let before = &stem[..pos];
-        if let Some(pos2) = before.rfind(['_', '-']) {
-            let compound = &stem[pos2 + 1..];
-            let normalized = normalize(compound);
-            if is_locale_code(&normalized) {
-                return Some(normalized);
-            }
-        }
-    }
-
-    None
+/// The more general forms of a locale: `zh-Hant` and `zh` for `zh-Hant-TW`.
+pub fn parents(code: &str) -> impl Iterator<Item = &str> {
+    code.rmatch_indices('-').map(|(i, _)| &code[..i])
 }
 
 /// Normalize both codes and compare for fuzzy equality.
@@ -154,8 +143,7 @@ pub fn fuzzy_eq(a: &str, b: &str) -> bool {
 }
 
 /// Returns true if the string looks like a valid locale code.
-/// Valid: 2-3 letter language (must be known ISO 639-1 code for 2-letter,
-/// or have script/region for 3-letter), optional 4-letter script, optional 2-letter region.
+/// Valid: known 2-3 letter language, optional 4-letter script, optional 2-letter region.
 pub fn is_locale_code(s: &str) -> bool {
     if !LOCALE_RE.is_match(s) {
         return false;
@@ -169,14 +157,9 @@ pub fn is_locale_code(s: &str) -> bool {
         // 2-letter codes: must be a known ISO 639-1 code
         ISO_639_1.contains(&lang_part.as_str())
     } else if lang_part.len() == 3 {
-        // 3-letter codes: accept if they have a script or region qualifier,
-        // or if the code itself is plausible (not a common English word).
-        // For standalone 3-letter codes, check against a blocklist of
-        // common directory/file names that are not locales.
-        let has_qualifier = normalized.contains('-');
-        if has_qualifier {
-            true
-        } else {
+        // Short words look like 3-letter codes: `app_en` is not a language. So
+        // the code has to be known, and a region has to be written like one.
+        {
             // Known 3-letter locale codes (ISO 639-2/3 commonly used in i18n)
             const KNOWN_3_LETTER: &[&str] = &[
                 "aar", "abk", "afr", "aka", "amh", "ara", "asm", "aze", "bak", "bel", "ben", "bod",
@@ -191,7 +174,12 @@ pub fn is_locale_code(s: &str) -> bool {
                 "tgl", "tha", "tir", "ton", "tsn", "tur", "ukr", "urd", "uzb", "vie", "wol", "xho",
                 "yid", "yor", "zho", "zul",
             ];
-            KNOWN_3_LETTER.contains(&lang_part.as_str())
+            let qualifiers = || normalized.split('-').skip(1);
+            let is_region = |q: &str| q.len() == 4 || !q.contains(|c: char| c.is_lowercase());
+            let is_qualified = qualifiers().next().is_some();
+            qualifiers().all(is_region)
+                && (KNOWN_3_LETTER.contains(&lang_part.as_str())
+                    || is_qualified && crate::cldr_plurals::lookup(&lang_part).is_some())
         }
     } else {
         false
@@ -222,6 +210,20 @@ mod tests {
             Some("pt-BR".to_string())
         );
         assert_eq!(extract_from_path("en.lproj"), Some("en".to_string()));
+        assert_eq!(
+            extract_from_path("values-b+sr+Latn"),
+            Some("sr-Latn".into())
+        );
+        assert_eq!(extract_from_path("values-night"), None);
+        let folder = |name| split_android_folder(name).map(|(l, group)| format!("{l} {group}"));
+        assert_eq!(folder("values-de-land").unwrap(), "de values*-land");
+        assert_eq!(
+            folder("values-pt-rBR-sw600dp-v26").unwrap(),
+            "pt-BR values*-sw600dp-v26"
+        );
+        assert_eq!(folder("values-b+zh+Hant").unwrap(), "zh-Hant values*");
+        assert_eq!(folder("values-mcc310-de").unwrap(), "de values-mcc310*");
+        assert_eq!(folder("values-night-v26"), None);
         assert_eq!(extract_from_path("src"), None);
         assert_eq!(extract_from_path("components"), None);
     }
@@ -236,6 +238,24 @@ mod tests {
         );
         assert_eq!(extract_from_filename("translation.json"), None);
         assert_eq!(extract_from_filename("index.js"), None);
+        for (name, locale) in [
+            ("app_en.arb", "en"),
+            ("messages.de.xlf", "de"),
+            ("Resources.fr-CA.resx", "fr-CA"),
+            ("my-plugin-de_DE.po", "de-DE"),
+            ("sms_de.json", "de"),
+            ("gsw-CH.json", "gsw-CH"),
+            ("es-419.json", "es-419"),
+        ] {
+            assert_eq!(extract_from_filename(name).as_deref(), Some(locale));
+        }
+        assert_eq!(extract_from_filename("sms.json"), None);
+    }
+
+    #[test]
+    fn test_parents() {
+        assert_eq!(parents("zh-Hant-TW").collect::<Vec<_>>(), ["zh-Hant", "zh"]);
+        assert_eq!(parents("de").count(), 0);
     }
 
     #[test]

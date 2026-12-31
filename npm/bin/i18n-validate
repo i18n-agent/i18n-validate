@@ -1,0 +1,24 @@
+#!/usr/bin/env node
+
+const { spawnSync } = require("child_process");
+const fs = require("fs");
+const path = require("path");
+
+const ext = process.platform === "win32" ? ".exe" : "";
+const program = path.join(__dirname, "..", "program", `i18n-validate${ext}`);
+
+// pnpm runs no install scripts unless it is told to.
+if (!fs.existsSync(program)) {
+  const install = path.join(__dirname, "..", "install.js");
+  // Standard output is for what the program writes.
+  const stdio = ["ignore", 2, 2];
+  if (spawnSync(process.execPath, [install], { stdio }).status !== 0) {
+    process.exit(1);
+  }
+}
+
+const { status, error } = spawnSync(program, process.argv.slice(2), { stdio: "inherit" });
+if (error) {
+  console.error(`Failed to run i18n-validate: ${error.message}`);
+}
+process.exit(status ?? 1);

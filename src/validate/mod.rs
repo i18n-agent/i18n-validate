@@ -41,13 +41,7 @@ pub fn run_all(ctx: &ValidationContext) -> Vec<Diagnostic> {
     for validator in &validators {
         let check_id = validator.id();
 
-        // Skip if check is disabled
-        if config.skip_checks.contains(&check_id) {
-            continue;
-        }
-
-        // Skip if severity override is Off
-        if let Some(SeverityOverride::Off) = config.check_severity.get(&check_id) {
+        if config.is_off(check_id) {
             continue;
         }
 

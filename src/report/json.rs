@@ -11,6 +11,7 @@ struct JsonReport {
     ref_lang: String,
     languages: Vec<String>,
     layout: String,
+    not_checked: Vec<String>,
     diagnostics: Vec<JsonDiagnostic>,
     summary: JsonSummary,
 }
@@ -55,6 +56,7 @@ pub fn render(
         ref_lang: ctx.ref_lang.clone(),
         languages: ctx.discovered_languages.clone(),
         layout: ctx.layout.to_string(),
+        not_checked: ctx.not_checked.clone(),
         diagnostics: diagnostics
             .iter()
             .map(|d| JsonDiagnostic {

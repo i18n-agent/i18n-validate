@@ -1,8 +1,4 @@
-use std::path::Path;
-
-use crate::locale;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Layout {
     Flat,
     Directory,
@@ -31,52 +27,6 @@ impl Layout {
 impl std::fmt::Display for Layout {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "{}", self.as_str())
-    }
-}
-
-/// Detect the layout of translation files at the given path.
-/// If `override_layout` is provided, use it directly.
-pub fn detect(
-    path: &Path,
-    override_layout: Option<Layout>,
-) -> Result<Layout, Box<dyn std::error::Error>> {
-    if let Some(layout) = override_layout {
-        return Ok(layout);
-    }
-
-    if path.is_file() {
-        return Ok(Layout::SingleFile);
-    }
-
-    if !path.is_dir() {
-        return Err(format!("Path does not exist: {}", path.display()).into());
-    }
-
-    let mut has_locale_dirs = false;
-    let mut has_locale_files = false;
-
-    let entries = std::fs::read_dir(path)?;
-    for entry in entries {
-        let entry = entry?;
-        let file_type = entry.file_type()?;
-        let name = entry.file_name();
-        let name_str = name.to_string_lossy();
-
-        if file_type.is_dir() {
-            if locale::extract_from_path(&name_str).is_some() {
-                has_locale_dirs = true;
-            }
-        } else if file_type.is_file() && locale::extract_from_filename(&name_str).is_some() {
-            has_locale_files = true;
-        }
-    }
-
-    if has_locale_dirs {
-        Ok(Layout::Directory)
-    } else if has_locale_files {
-        Ok(Layout::Flat)
-    } else {
-        Err("Could not detect layout: no locale directories or locale-named files found".into())
     }
 }
 

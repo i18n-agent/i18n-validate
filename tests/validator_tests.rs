@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use i18n_validate::config::ResolvedConfig;
 use i18n_validate::diagnostic::{CheckId, Severity};
 use i18n_validate::discovery::ValidationContext;
-use i18n_validate::{discovery, layout, validate};
+use i18n_validate::{discovery, validate};
 
 /// Return the absolute path to the project's `tests/fixtures` directory.
 fn fixtures_dir() -> PathBuf {
@@ -15,22 +15,21 @@ fn fixtures_dir() -> PathBuf {
 fn build_i18next_context(expected: &[&str]) -> ValidationContext {
     let path = fixtures_dir().join("i18next");
     let cfg = make_config(expected, &[]);
-    let detected_layout = layout::detect(&path, cfg.layout).expect("layout detection should work");
-    discovery::discover(&path, &detected_layout, &cfg).expect("discovery should succeed")
+    discovery::discover(&path, &cfg).expect("discovery should succeed")
 }
 
 /// Build a ValidationContext from the flat-json fixtures with the given expected languages.
 fn build_flat_context(expected: &[&str]) -> ValidationContext {
     let path = fixtures_dir().join("flat-json");
     let cfg = make_config(expected, &[]);
-    let detected_layout = layout::detect(&path, cfg.layout).expect("layout detection should work");
-    discovery::discover(&path, &detected_layout, &cfg).expect("discovery should succeed")
+    discovery::discover(&path, &cfg).expect("discovery should succeed")
 }
 
 /// Build a ResolvedConfig with the given expected languages and skip checks.
 fn make_config(expected: &[&str], skip: &[CheckId]) -> ResolvedConfig {
     ResolvedConfig {
         ref_lang: "en".to_string(),
+        has_ref: false,
         expected_languages: expected.iter().map(|s| s.to_string()).collect(),
         layout: None,
         include: Vec::new(),
@@ -122,8 +121,7 @@ fn extra_keys_detects_surplus_keys() {
     .unwrap();
 
     let cfg = make_config(&["en", "fr"], &[]);
-    let detected_layout = layout::detect(tmp.path(), cfg.layout).expect("layout detection");
-    let ctx = discovery::discover(tmp.path(), &detected_layout, &cfg).expect("discovery");
+    let ctx = discovery::discover(tmp.path(), &cfg).expect("discovery");
 
     let diags = run_check(&ctx, CheckId::ExtraKeys);
     assert!(!diags.is_empty(), "Should detect extra key 'bonus' in fr");
@@ -270,8 +268,7 @@ fn parse_errors_returns_failures() {
     std::fs::write(fr_dir.join("messages.json"), r#"{"broken": }"#).unwrap();
 
     let cfg = make_config(&["en", "fr"], &[]);
-    let detected_layout = layout::detect(tmp.path(), cfg.layout).expect("layout detection");
-    let ctx = discovery::discover(tmp.path(), &detected_layout, &cfg).expect("discovery");
+    let ctx = discovery::discover(tmp.path(), &cfg).expect("discovery");
 
     let diags = run_check(&ctx, CheckId::ParseErrors);
     assert!(
@@ -290,8 +287,7 @@ fn skip_checks_are_respected() {
         &["en", "de", "ja"],
         &[CheckId::MissingKeys, CheckId::Placeholders],
     );
-    let detected_layout = layout::detect(&path, cfg.layout).expect("layout detection");
-    let mut ctx = discovery::discover(&path, &detected_layout, &cfg).expect("discovery");
+    let mut ctx = discovery::discover(&path, &cfg).expect("discovery");
     // Apply the config with skip_checks to the context
     ctx.config = cfg;
     let all = validate::run_all(&ctx);
@@ -332,8 +328,7 @@ fn no_warnings_filters_warning_diagnostics() {
     let path = fixtures_dir().join("i18next");
     let mut cfg = make_config(&["en", "de", "ja"], &[]);
     cfg.no_warnings = true;
-    let detected_layout = layout::detect(&path, cfg.layout).expect("layout detection");
-    let ctx = discovery::discover(&path, &detected_layout, &cfg).expect("discovery");
+    let ctx = discovery::discover(&path, &cfg).expect("discovery");
     let all = validate::run_all(&ctx);
 
     let warnings = all

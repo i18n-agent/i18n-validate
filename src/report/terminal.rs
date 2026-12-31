@@ -18,6 +18,7 @@ pub fn render(
     diagnostics: &[Diagnostic],
     ctx: &ValidationContext,
     args: &Args,
+    failed: bool,
 ) -> Result<String, Box<dyn std::error::Error>> {
     let mut out = String::new();
 
@@ -74,7 +75,7 @@ pub fn render(
     );
     out.push_str(&summary_line);
 
-    if error_count > 0 {
+    if failed {
         out.push_str(&format!("  {}\n", "x Validation failed".red().bold()));
     } else {
         out.push_str(&format!("  {}\n", "v Validation passed".green().bold()));
@@ -93,7 +94,7 @@ fn render_header(out: &mut String, ctx: &ValidationContext, args: &Args) {
     out.push('\n');
 
     // Reference info
-    let ref_file_count = ctx.ref_resources.len();
+    let ref_file_count = ctx.ref_file_names.len();
     let ref_file_names: Vec<String> = ctx.ref_file_names.clone();
     out.push_str(&format!(
         "  {}: {} ({} file{}: {})\n",
@@ -146,6 +147,20 @@ fn render_header(out: &mut String, ctx: &ValidationContext, args: &Args) {
             "  {}: {} (auto-detected)\n",
             "Formats  ".bold(),
             format_names.join(", ")
+        ));
+    }
+
+    // Files left out
+    if !ctx.not_checked.is_empty() {
+        let shown = ctx.not_checked.iter().take(5).cloned().collect::<Vec<_>>();
+        let more = match ctx.not_checked.len().saturating_sub(5) {
+            0 => String::new(),
+            more => format!(" and {more} more"),
+        };
+        out.push_str(&format!(
+            "  {}: {}{more}\n",
+            "Not checked".bold(),
+            shown.join(", ")
         ));
     }
 }

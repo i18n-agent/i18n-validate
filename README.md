@@ -62,7 +62,7 @@ Download pre-built binaries from [GitHub Releases](https://github.com/i18n-agent
 ### Build from source
 
 ```bash
-cargo install --git https://github.com/i18n-agent/i18n-validate
+cargo install --locked --git https://github.com/i18n-agent/i18n-validate
 ```
 
 ## Quick Start
@@ -73,48 +73,54 @@ cargo install --git https://github.com/i18n-agent/i18n-validate
 i18n-validate ./locales
 ```
 
-That's it. The tool auto-detects your directory layout and file format, uses `en` as the reference language, and validates all other languages against it.
+That's it. The tool auto-detects your directory layout and file format, uses `en` as the reference language, and validates all other languages against it. It works with the layout of each platform:
+
+| Layout | Examples |
+|--------|----------|
+| A folder per language | `de/app.json`, `lang/de/messages.php`, `locale/de/LC_MESSAGES/django.po`, `de.lproj/Localizable.strings` |
+| A file per language | `de.json`, `app_de.arb`, `messages.de.xlf`, `devise.de.yml` |
+| A default file and its translations | `values/strings.xml` and `values-de/strings.xml`, `messages.properties` and `messages_de.properties`, `Resources.resx` and `Resources.de.resx` |
+| All languages in one file | `Localizable.xcstrings`, `.tmx`, CSV and Excel with a column per language |
+| Source and translation in one file | PO, XLIFF and Qt files, with or without a `.pot` or source file beside them |
+
+Subfolders are checked too, apart from those that a tool fills (`node_modules`, `build`, `dist`, `vendor`). A file that has nothing to be compared with is listed under "Not checked", and if that is all there is, the exit code is 2: a green build always means that translations were compared.
 
 ### Step 2: See the report
 
 ```
-i18n-validate v0.1.0 — validating ./locales
+i18n-validate v0.2.0 -- validating ./locales
 
-  Reference: en (2 files: translation.json, apiTester.json)
-  Languages: de, ja, fr, es, zh-Hans, pt-BR, ko (7 found, 7 expected)
+  Reference: en (2 files: errors.json, translation.json)
+  Languages: de, fr, ja, ko (4 found)
   Layout   : directory (auto-detected)
-  Formats  : i18next JSON (auto-detected)
+  Formats  : json (auto-detected)
 
 ────────────────────────────────────────────────
 
-ERRORS (5)
+ERRORS (3)
 
-  ✗ missing-keys │ translation.json
+  x missing-keys | translation.json
     Key "settings.billing.title"
       missing in: ja, ko
-    Key "settings.billing.description"
-      missing in: ko
 
-  ✗ placeholders │ translation.json
-    Key "pricing.total" — expected: {price}, {currency}
-      de:  found {price} only — missing {currency}
+  x placeholders | translation.json
+    Key "pricing.total"
+      mismatched in: de
+
 
 ────────────────────────────────────────────────
 
 WARNINGS (2)
 
-  ⚠ empty-values │ translation.json
+  ! empty-values | translation.json
     Key "onboarding.step3.hint"
       empty in: de, fr
 
-  ⚠ untranslated │ apiTester.json
-    Key "errors.timeout"
-      untranslated in: es, pt-BR
 
 ────────────────────────────────────────────────
 
-  5 errors, 2 warnings across 7 languages
-  ✗ Validation failed
+  3 errors, 2 warnings across 4 languages
+  x Validation failed
 ```
 
 ### Step 3: Add to CI/CD
@@ -174,7 +180,7 @@ skip = true                   # Exclude Arabic from validation
 | Orphaned languages | `orphaned-languages` | Language files/directory exist but isn't in the expected list |
 | Missing keys | `missing-keys` | Key exists in reference but is absent in translation |
 | Extra keys | `extra-keys` | Key exists in translation but not in reference |
-| Placeholder mismatch | `placeholders` | `{price}`, `{{name}}`, `%s` differ between languages |
+| Placeholder mismatch | `placeholders` | `{price}`, `{{name}}`, `%{name}`, `%s`, `%1$@`, `%(name)s`, `%n` differ between languages |
 | Plural structure | `plural-structure` | Plural forms are malformed or missing required categories |
 | Plural requirements | `plural-requirements` | Plural forms don't match CLDR rules for the target language (see below) |
 | Parse errors | `parse-errors` | File fails to parse (broken JSON, XML, YAML, etc.) |
@@ -184,13 +190,15 @@ skip = true                   # Exclude Arabic from validation
 | Check | ID | What it catches |
 |-------|-----|----------------|
 | Empty values | `empty-values` | Key is present but the translation is an empty string |
-| Untranslated | `untranslated` | Translation is identical to the reference language (likely copy-paste) |
+| Untranslated | `untranslated` | Translation is identical to the reference language (likely copy-paste), or marked `fuzzy` in gettext |
 
 ### CLDR Plural Requirements
 
 The `plural-requirements` check validates that each translation provides the correct plural forms for its language, based on [CLDR v44 cardinal plural rules](https://unicode.org/cldr/charts/44/supplemental/language_plural_rules.html).
 
 **Missing** required forms are reported as **errors**. **Extra** (unnecessary) forms are reported as **warnings**.
+
+The check reads the plurals of every format, and those inside a text: ICU messages (`{count, plural, one {# file} other {# files}}`) and Laravel's `file|files`. These need the forms that whole numbers use.
 
 | Language | Required plural forms | Count |
 |----------|----------------------|-------|
@@ -241,7 +249,7 @@ i18n-validate [OPTIONS] <PATH>
 |------|---------|
 | `0` | Validation passed |
 | `1` | Errors found (or warnings with `--strict`) |
-| `2` | Bad arguments or configuration |
+| `2` | Bad arguments or configuration, or nothing to compare |
 
 ## Config File
 

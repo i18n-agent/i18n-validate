@@ -93,7 +93,7 @@ const ONE_TWO_FEW_MANY_OTHER: &[PluralCategory] = &[
     PluralCategory::Other,
 ];
 
-const ALL_SIX: &[PluralCategory] = &[
+pub(crate) const ALL_SIX: &[PluralCategory] = &[
     PluralCategory::Zero,
     PluralCategory::One,
     PluralCategory::Two,
@@ -283,6 +283,19 @@ pub fn lookup(locale_code: &str) -> Option<&'static [PluralCategory]> {
     let resolved = LOCALE_ALIASES.get(base).copied().unwrap_or(base);
 
     CLDR_RULES.get(resolved).copied()
+}
+
+/// Whether a language has a form that hardly any text needs, such as the French
+/// one for 1,000,000. It is neither required nor unnecessary.
+pub fn is_optional(locale_code: &str, category: PluralCategory) -> bool {
+    const MILLIONS: [&str; 9] = ["ca", "es", "fr", "gl", "it", "lld", "pt", "scn", "vec"];
+    let normalized = locale::normalize(locale_code);
+    let base = normalized.split('-').next().unwrap_or_default();
+    match category {
+        PluralCategory::Many => MILLIONS.contains(&base),
+        PluralCategory::One => base == "vi",
+        _ => false,
+    }
 }
 
 /// Returns the total number of languages in the CLDR database.

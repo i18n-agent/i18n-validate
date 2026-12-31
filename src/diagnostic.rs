@@ -141,7 +141,9 @@ impl Diagnostic {
     }
 
     pub fn with_key(mut self, key: impl Into<String>) -> Self {
-        self.key = Some(key.into());
+        // gettext joins context and text with a control character, which
+        // neither a terminal nor XML can show.
+        self.key = Some(key.into().replace('\u{4}', "|"));
         self
     }
 

@@ -33,6 +33,7 @@ fn make_plural(
 fn make_config(ref_lang: &str) -> ResolvedConfig {
     ResolvedConfig {
         ref_lang: ref_lang.to_string(),
+        has_ref: false,
         expected_languages: Vec::new(),
         layout: None,
         include: Vec::new(),
@@ -113,6 +114,7 @@ fn build_plural_context(
         config: make_config(ref_lang),
         layout: Layout::Directory,
         ref_file_names: vec![file_name],
+        not_checked: Vec::new(),
     }
 }
 

@@ -29,8 +29,8 @@ pub fn render(
 
     let output = match args.output_format.as_str() {
         "json" => json::render(diagnostics, ctx, config.strict)?,
-        "junit" => junit::render(diagnostics, ctx)?,
-        _ => terminal::render(diagnostics, ctx, args)?,
+        "junit" => junit::render(diagnostics, ctx, config.strict)?,
+        _ => terminal::render(diagnostics, ctx, args, fail)?,
     };
 
     // Write output
